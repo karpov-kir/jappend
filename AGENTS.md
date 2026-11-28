@@ -15,7 +15,7 @@ Everything runs through mise: it installs the pinned Node and Bun. `mise tasks` 
 ## Rules
 
 - Name a unit test `*.unit.test.ts` and put it beside the code it covers. Fakes such as `InMemoryFileHandle` and `FakeReadableStream` live in `tests/`. The integration test is `tests/jappend.integ.test.ts`.
-- `tests/InMemoryFileHandle.ts` ships in the package as `dist/tests/InMemoryFileHandle.js` for users to test their own code. Keep its import path stable.
+- Preserve the public test helper import documented under [Testing Your Code](README.md#testing-your-code). The packed-package check exercises that import.
 - Write each relative import with its `.js` file name, as Node needs for an ES module. `tsc` refuses one without it, and `mise run test:package` imports the packed package in plain Node.
 - Record every user-facing change under `## [Unreleased]` in `CHANGELOG.md`. The release PR moves them under its version header.
 
