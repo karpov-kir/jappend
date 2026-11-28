@@ -1,15 +1,18 @@
-import { createId } from "@paralleldrive/cuid2";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
-import { type TransformCallback, Writable } from "node:stream";
-import { afterAll, expect, test } from "vitest";
+import { Readable } from "node:stream";
+import { beforeAll, expect, test } from "vitest";
 
 import { jappend, newJappendWriter } from "../src/jappend.js";
-import type { JappendWriter } from "../src/JappendWriter.js";
-import { FakeReadableStream } from "./FakeReadableStream.js";
 
-afterAll(async () => {
-  await removeAllTestJsonFiles();
+let scratchDirectory: string;
+
+beforeAll(async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "jappend-integration-"));
+  scratchDirectory = directory;
+  return () => fs.rm(directory, { recursive: true });
 });
 
 test("appends an entry to a json file", async () => {
@@ -61,77 +64,36 @@ test("fails if file does not exist and `initArray` is `false`", async () => {
   );
 });
 
-test("streams data to a file", async () => {
-  const stream = new FakeReadableStream({
-    objectMode: true,
-  });
-
-  class WriteStream extends Writable {
-    private readonly writer: JappendWriter;
-
-    constructor(writer: JappendWriter) {
-      super({ objectMode: true });
-      this.writer = writer;
-    }
-
-    override _write(
-      entry: { id: string; value: string },
-      encoding: BufferEncoding,
-      done: TransformCallback,
-    ) {
-      this.writer
-        .append(entry)
-        .then(() => done())
-        .catch((err) => done(new Error(`Failed to write event: ${err.message}`)));
-    }
-  }
-
+test("flushes streamed entries at the threshold and on shutdown", async () => {
   const testJsonFilePath = createTestJsonFilePath();
   const jappendWriter = newJappendWriter(testJsonFilePath, {
-    bufferFlushThreshold: 10,
+    bufferFlushThreshold: 3,
   });
-
-  const deferred = Promise.withResolvers<void>();
-  const writeStream = new WriteStream(jappendWriter);
-  stream.pipe(writeStream).on("finish", async () => {
-    try {
-      await jappendWriter.flush({ shutdown: true });
-    } catch (error) {
-      console.error("Failed to flush analytics data:", error);
-    }
-
-    deferred.resolve();
-  });
-
-  const data = Array.from({ length: 100 }, (_, i) => ({ id: createId(), value: `value-${i}` }));
-
-  for (const entry of data) {
-    stream.readMore(entry);
+  const entries = [
+    { id: "first", value: "value-1" },
+    { id: "second", value: "value-2" },
+    { id: "third", value: "value-3" },
+    { id: "fourth", value: "value-4" },
+  ];
+  for await (const entry of Readable.from(entries)) {
+    await jappendWriter.append(entry);
   }
 
-  stream.finish();
+  await verifyFileContent(testJsonFilePath, entries.slice(0, 3));
 
-  await deferred.promise;
+  await jappendWriter.flush({ shutdown: true });
 
-  await verifyFileContent(testJsonFilePath, data);
+  await verifyFileContent(testJsonFilePath, entries);
 });
 
 function createTestJsonFilePath() {
-  return path.join(__dirname, `test-file-${createId()}.json`);
+  return path.join(scratchDirectory, `${randomUUID()}.json`);
 }
 
 async function createTestJsonFileWithContent(content: unknown) {
   const filePath = createTestJsonFilePath();
   await fs.writeFile(filePath, JSON.stringify(content, null, 2));
   return filePath;
-}
-
-async function removeAllTestJsonFiles(): Promise<void> {
-  const fileNames = await fs.readdir(__dirname);
-  const testJsonFilePaths = fileNames
-    .filter((fileName) => fileName.startsWith("test-file-") && fileName.endsWith(".json"))
-    .map((fileName) => path.join(__dirname, fileName));
-  await Promise.all(testJsonFilePaths.map((file) => fs.unlink(file)));
 }
 
 async function verifyFileContent(fileName: string, expectedContent: unknown): Promise<void> {
