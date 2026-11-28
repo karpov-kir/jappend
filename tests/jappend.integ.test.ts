@@ -1,18 +1,19 @@
+import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { afterEach, expect, test } from "vitest";
+import { beforeAll, expect, test } from "vitest";
 
 import { jappend, newJappendWriter } from "../src/jappend.js";
 
-const testDirectories: string[] = [];
+let scratchDirectory: string;
 
-afterEach(async () => {
-  await Promise.all(
-    testDirectories.splice(0).map((directory) => fs.rm(directory, { recursive: true })),
-  );
+beforeAll(async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "jappend-integration-"));
+  scratchDirectory = directory;
+  return () => fs.rm(directory, { recursive: true });
 });
 
 test("appends an entry to a json file", async () => {
@@ -47,7 +48,7 @@ test("appends after entries with non-ASCII text", async () => {
 });
 
 test("creates a new file if it does not exist", async () => {
-  const testJsonFilePath = await createTestJsonFilePath();
+  const testJsonFilePath = createTestJsonFilePath();
 
   await jappend(testJsonFilePath, { newKey: "newValue" });
 
@@ -55,7 +56,7 @@ test("creates a new file if it does not exist", async () => {
 });
 
 test("fails if file does not exist and `initArray` is `false`", async () => {
-  const testJsonFilePath = await createTestJsonFilePath();
+  const testJsonFilePath = createTestJsonFilePath();
 
   await expect(
     jappend(testJsonFilePath, { newKey: "newValue" }, { initArray: false }),
@@ -65,7 +66,7 @@ test("fails if file does not exist and `initArray` is `false`", async () => {
 });
 
 test("flushes streamed entries at the threshold and on shutdown", async () => {
-  const testJsonFilePath = await createTestJsonFilePath();
+  const testJsonFilePath = createTestJsonFilePath();
   const jappendWriter = newJappendWriter(testJsonFilePath, {
     bufferFlushThreshold: 3,
   });
@@ -88,14 +89,12 @@ test("flushes streamed entries at the threshold and on shutdown", async () => {
   await verifyFileContent(testJsonFilePath, entries);
 });
 
-async function createTestJsonFilePath() {
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "jappend-integration-"));
-  testDirectories.push(directory);
-  return path.join(directory, "data.json");
+function createTestJsonFilePath() {
+  return path.join(scratchDirectory, `${randomUUID()}.json`);
 }
 
 async function createTestJsonFileWithContent(content: unknown) {
-  const filePath = await createTestJsonFilePath();
+  const filePath = createTestJsonFilePath();
   await fs.writeFile(filePath, JSON.stringify(content, null, 2));
   return filePath;
 }

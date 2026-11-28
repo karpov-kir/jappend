@@ -32,8 +32,8 @@
     "lint:tsc": "tsc",
     "test": "vitest run",
     "test:ci": "vitest run --coverage",
-    "test:integration": "vitest run --project integration",
-    "test:unit": "vitest run --project unit",
+    "test:integration": "vitest run --project integration --reporter default",
+    "test:unit": "vitest run --project unit --reporter default",
     "test:watch": "bun run test:unit --watch"
   },
   "devDependencies": {
