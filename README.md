@@ -30,9 +30,9 @@ await writer.flush({ shutdown: true });
 
 A failed flush keeps its entries buffered. An explicit `flush` rejects on error. `suppressThresholdFlushErrors` sends errors from threshold-triggered flushes that `append` starts to `logger`.
 
-Set `pretty` and `indent` to format output. Set `initArray` to `false` to reject missing or empty files. A custom `fileOpen` must open a positioned read-write handle outside append mode. With `initArray`, it receives `O_RDWR | O_CREAT`. Otherwise it receives `r+`. A failed write that writes no bytes leaves the array valid.
+Set `pretty` and `indent` to format output. Set `initArray` to `false` to reject missing or empty files. A custom `fileOpen` must open a positioned read-write handle outside append mode. With `initArray` enabled, it receives `O_RDWR | O_CREAT`. With `initArray` disabled, it receives `r+`. If a write fails before changing any bytes, the array stays valid.
 
-[The `jappend` options](https://github.com/karpov-kir/jappend/blob/main/src/jappend.ts) and [writer options](https://github.com/karpov-kir/jappend/blob/main/src/JappendWriter.ts) define the API.
+The source declarations list the API options. [`jappend` options](https://github.com/karpov-kir/jappend/blob/main/src/jappend.ts) [Writer options](https://github.com/karpov-kir/jappend/blob/main/src/JappendWriter.ts)
 
 ## Testing Your Code
 

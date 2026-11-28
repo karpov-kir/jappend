@@ -3,7 +3,6 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
-import { pipeline } from "node:stream/promises";
 import { beforeAll, expect, test } from "vitest";
 
 import { jappend, newJappendWriter } from "../src/jappend.js";
@@ -76,11 +75,9 @@ test("flushes streamed entries at the threshold and on shutdown", async () => {
     { id: "third", value: "value-3" },
     { id: "fourth", value: "value-4" },
   ];
-  await pipeline(Readable.from(entries), async (source) => {
-    for await (const entry of source) {
-      await jappendWriter.append(entry);
-    }
-  });
+  for await (const entry of Readable.from(entries)) {
+    await jappendWriter.append(entry);
+  }
 
   await verifyFileContent(testJsonFilePath, entries.slice(0, 3));
 
