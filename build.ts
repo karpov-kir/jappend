@@ -8,6 +8,7 @@ await patchImportsPaths();
 await formatDist();
 
 async function build() {
+  await rm("dist", { recursive: true, force: true });
   await $`npx tsc --project tsconfig.types.json`;
 }
 
