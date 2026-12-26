@@ -71,48 +71,19 @@ describe("Entry buffering", () => {
 });
 
 describe("File handling", () => {
-  test("creates a new file if it does not exist", async () => {
-    const inMemoryFileHandle = new InMemoryFileHandle();
-    const fileOpen = vi.fn(async () => inMemoryFileHandle);
-    const jappendWriter = newJappendWriter("/file", {
-      fileOpen,
-    });
+  test.each([
+    { initialContent: "", options: {}, flags: constants.O_RDWR | constants.O_CREAT },
+    { initialContent: "[]", options: { initArray: false }, flags: "r+" },
+  ])("opens with flags $flags and closes once", async ({ initialContent, options, flags }) => {
+    const handle = new InMemoryFileHandle({ initialContent });
+    const fileOpen = vi.fn(async () => handle);
+    const close = vi.spyOn(handle, "close");
+    const writer = newJappendWriter("/file", { fileOpen, ...options });
 
-    await jappendWriter.append({ test: [1] });
+    await writer.append({ test: [1] });
 
-    // Read-write without append mode, so a write lands at the position it names.
-    expect(fileOpen).toHaveBeenCalledWith("/file", constants.O_RDWR | constants.O_CREAT);
-  });
-
-  test("does not create a new file if `initArray` is false", async () => {
-    const inMemoryFileHandle = new InMemoryFileHandle({
-      initialContent: "[]",
-    });
-    const fileOpen = vi.fn(async () => inMemoryFileHandle);
-    const jappendWriter = newJappendWriter("/file", {
-      fileOpen,
-      initArray: false,
-    });
-
-    await jappendWriter.append({ test: [1] });
-
-    const onlyOpenAndAppendMode = "r+";
-
-    expect(fileOpen).toHaveBeenCalledWith("/file", onlyOpenAndAppendMode);
-  });
-
-  test("closes the file handle after writing", async () => {
-    const inMemoryFileHandle = new InMemoryFileHandle();
-    const fileOpen = vi.fn(async () => inMemoryFileHandle);
-    const jappendWriter = newJappendWriter("/file", {
-      fileOpen,
-    });
-
-    vi.spyOn(inMemoryFileHandle, "close");
-
-    await jappendWriter.append({ test: [1] });
-
-    expect(inMemoryFileHandle.close).toHaveBeenCalled();
+    expect(fileOpen).toHaveBeenCalledWith("/file", flags);
+    expect(close).toHaveBeenCalledTimes(1);
   });
 
   test("closes the file on a failure", async () => {
@@ -199,39 +170,27 @@ describe("Flushing", () => {
     );
   });
 
-  test("flushes new entries that were added during flushing", async () => {
-    const inMemoryFileHandle = new InMemoryFileHandle({
+  test.each([
+    { initialContent: "", expected: [{ test: [2] }, { test: [3] }] },
+    {
       initialContent: JSON.stringify([{ test: [1] }], null, 2),
-    });
-    const jappendWriter = newJappendWriter("/file", {
-      fileOpen: async () => inMemoryFileHandle,
-      bufferFlushThreshold: 5,
-    });
+      expected: [{ test: [1] }, { test: [2] }, { test: [3] }],
+    },
+  ])(
+    "includes entries appended during a flush starting with '$initialContent'",
+    async ({ initialContent, expected }) => {
+      const handle = new InMemoryFileHandle({ initialContent });
+      const writer = newJappendWriter("/file", {
+        fileOpen: async () => handle,
+        bufferFlushThreshold: 5,
+      });
+      await writer.append({ test: [2] });
 
-    await jappendWriter.append({ test: [2] });
+      await Promise.all([writer.flush(), writer.append({ test: [3] })]);
 
-    await Promise.all([jappendWriter.flush(), jappendWriter.append({ test: [3] })]);
-
-    expect(inMemoryFileHandle.content).toBe(
-      JSON.stringify([{ test: [1] }, { test: [2] }, { test: [3] }], null, 2),
-    );
-  });
-
-  test("flushes new entries that were added during flushing when file is empty initially", async () => {
-    const inMemoryFileHandle = new InMemoryFileHandle();
-    const jappendWriter = newJappendWriter("/file", {
-      fileOpen: async () => inMemoryFileHandle,
-      bufferFlushThreshold: 5,
-    });
-
-    await jappendWriter.append({ test: [1] });
-
-    await Promise.all([jappendWriter.flush(), jappendWriter.append({ test: [2] })]);
-
-    expect(inMemoryFileHandle.content).toBe(
-      JSON.stringify([{ test: [1] }, { test: [2] }], null, 2),
-    );
-  });
+      expect(handle.content).toBe(JSON.stringify(expected, null, 2));
+    },
+  );
 
   test("opens the file once for entries appended while it writes, and closes it", async () => {
     const inMemoryFileHandle = new InMemoryFileHandle();

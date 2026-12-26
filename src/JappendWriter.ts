@@ -56,13 +56,9 @@ export class JappendWriter {
     options: WriterOptions,
   ) {
     validateOptions(filePath, options);
-    this.options = this.convertOptions(options);
-  }
-
-  private convertOptions(options: WriterOptions): Required<WriterOptions> {
     const pretty = options.pretty ?? true;
 
-    return {
+    this.options = {
       pretty,
       indent: pretty ? (options.indent ?? 2) : 0,
       initArray: options.initArray ?? true,
@@ -73,10 +69,6 @@ export class JappendWriter {
         error: (message: string) => console.error(message),
       },
     };
-  }
-
-  private get isFull() {
-    return this.buffer.length >= this.options.bufferFlushThreshold;
   }
 
   /**
@@ -91,7 +83,7 @@ export class JappendWriter {
 
     this.buffer.push(newData);
 
-    if (this.isFull) {
+    if (this.buffer.length >= this.options.bufferFlushThreshold) {
       try {
         await this.flush();
       } catch (error) {
@@ -283,33 +275,19 @@ function validateOptions(filePath: string, options: WriterOptions) {
     throw new Error(`File path must be a non-empty string, but got "${filePath}"`);
   }
 
-  if (options.bufferFlushThreshold !== undefined) {
-    const isBufferFlushThresholdOneOrGreater = options.bufferFlushThreshold >= 1;
-    const isBufferFlushThresholdInteger = Number.isInteger(options.bufferFlushThreshold);
-    const isBufferFlushThresholdInfinity =
-      options.bufferFlushThreshold === Number.POSITIVE_INFINITY;
-
-    const isValid =
-      (isBufferFlushThresholdOneOrGreater && isBufferFlushThresholdInteger) ||
-      isBufferFlushThresholdInfinity;
-
-    if (!isValid) {
-      throw new Error(
-        `Entry buffer size must be one of: positive integer, Infinity, or undefined, but got ${options.bufferFlushThreshold}`,
-      );
-    }
+  const threshold = options.bufferFlushThreshold;
+  if (
+    threshold !== undefined &&
+    threshold !== Infinity &&
+    (!Number.isInteger(threshold) || threshold < 1)
+  ) {
+    throw new Error(
+      `Entry buffer size must be one of: positive integer, Infinity, or undefined, but got ${threshold}`,
+    );
   }
 
-  if (options.indent !== undefined) {
-    const isIndentZeroOrGreater = options.indent >= 0;
-    const isIndentInteger = Number.isInteger(options.indent);
-
-    const isValid = isIndentZeroOrGreater && isIndentInteger;
-
-    if (!isValid) {
-      throw new Error(
-        `Indent must be one of: positive integer, 0, or undefined, but got ${options.indent}`,
-      );
-    }
+  const indent = options.indent;
+  if (indent !== undefined && (!Number.isInteger(indent) || indent < 0)) {
+    throw new Error(`Indent must be one of: positive integer, 0, or undefined, but got ${indent}`);
   }
 }
