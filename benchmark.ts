@@ -1,9 +1,9 @@
 import fs from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { jappend, newJappendWriter } from "./src/jappend.js";
 
-const bigJsonFilePath = path.join(__dirname, "bigJsonFile.json");
 const initialEntryCount = 200000;
 const entryCountToWrite = 50000;
 
@@ -25,12 +25,6 @@ function createEntry(i: number): Entry {
 }
 
 async function createBigJsonFile() {
-  if (await fs.exists(bigJsonFilePath)) {
-    await fs.unlink(bigJsonFilePath);
-  }
-
-  await fs.writeFile(bigJsonFilePath, "");
-
   const data = [];
   for (let i = 0; i < initialEntryCount; i++) {
     data.push(createEntry(i));
@@ -39,7 +33,7 @@ async function createBigJsonFile() {
   await fs.writeFile(bigJsonFilePath, JSON.stringify(data, null, 2));
 }
 
-async function verifyBigJsonFileAndRemove() {
+async function verifyBigJsonFile() {
   if (!(await fs.exists(bigJsonFilePath))) {
     throw new Error(`File ${bigJsonFilePath} does not exist.`);
   }
@@ -54,8 +48,6 @@ async function verifyBigJsonFileAndRemove() {
       `Expected ${initialEntryCount + entryCountToWrite} entries, but found ${data.length} in ${bigJsonFilePath}.`,
     );
   }
-
-  await fs.unlink(bigJsonFilePath);
 }
 
 async function appendToBigJsonFile(append: (index: number) => Promise<void>) {
@@ -114,7 +106,7 @@ async function benchmark(label: string, fn: () => Promise<void>) {
   const memoryAfter = process.memoryUsage().heapUsed;
   const memoryDiffMb = ((memoryAfter - memoryBefore) / 1024 / 1024).toFixed(2);
 
-  await verifyBigJsonFileAndRemove();
+  await verifyBigJsonFile();
 
   console.log("Verification of the big JSON file completed successfully");
 
@@ -122,37 +114,43 @@ async function benchmark(label: string, fn: () => Promise<void>) {
   console.log(`Memory change: ${memoryDiffMb} MB`);
 }
 
-if (type === "default" || type === "all") {
-  await benchmark(
-    "Writing to a big JSON file at once using `JSON.stringify`",
-    appendBigJsonFileDefault,
-  );
-}
+const directory = await fs.mkdtemp(path.join(tmpdir(), "jappend-benchmark-"));
+const bigJsonFilePath = path.join(directory, "bigJsonFile.json");
+try {
+  if (type === "default" || type === "all") {
+    await benchmark(
+      "Writing to a big JSON file at once using `JSON.stringify`",
+      appendBigJsonFileDefault,
+    );
+  }
 
-if (type === "library" || type === "all") {
-  await benchmark(
-    "Writing to a big file line by line using `jappend`",
-    appendBigJsonFileUsingJappend,
-  );
-}
+  if (type === "library" || type === "all") {
+    await benchmark(
+      "Writing to a big file line by line using `jappend`",
+      appendBigJsonFileUsingJappend,
+    );
+  }
 
-if (type === "fire-and-forget" || type === "all") {
-  await benchmark(
-    `Writing to a big file line by line using \`JappendWriter\` with ${bufferFlushThreshold} entry buffer (fire-and-forget)`,
-    () => appendBuffered(bufferFlushThreshold, true),
-  );
-}
+  if (type === "fire-and-forget" || type === "all") {
+    await benchmark(
+      `Writing to a big file line by line using \`JappendWriter\` with ${bufferFlushThreshold} entry buffer (fire-and-forget)`,
+      () => appendBuffered(bufferFlushThreshold, true),
+    );
+  }
 
-if (type === "buffer" || type === "all") {
-  await benchmark(
-    `Writing to a big file using \`JappendWriter\` with ${bufferFlushThreshold} entry buffer`,
-    () => appendBuffered(bufferFlushThreshold),
-  );
-}
+  if (type === "buffer" || type === "all") {
+    await benchmark(
+      `Writing to a big file using \`JappendWriter\` with ${bufferFlushThreshold} entry buffer`,
+      () => appendBuffered(bufferFlushThreshold),
+    );
+  }
 
-if (type === "infinite-buffer" || type === "all") {
-  await benchmark(
-    "Writing to a big file at once using `JappendWriter` with infinite entry buffer",
-    () => appendBuffered(Infinity),
-  );
+  if (type === "infinite-buffer" || type === "all") {
+    await benchmark(
+      "Writing to a big file at once using `JappendWriter` with infinite entry buffer",
+      () => appendBuffered(Infinity),
+    );
+  }
+} finally {
+  await fs.rm(directory, { recursive: true });
 }

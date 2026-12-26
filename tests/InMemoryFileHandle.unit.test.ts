@@ -12,7 +12,8 @@ test.each([
   const handle = new InMemoryFileHandle({ initialContent });
   const buffer = Buffer.alloc(length);
 
-  const { bytesRead } = await handle.read(buffer, 0, length, position);
+  const { bytesRead, buffer: returned } = await handle.read(buffer, 0, length, position);
+  expect(returned).toBe(buffer);
 
   expect(bytesRead).toBe(length);
   expect(buffer.toString()).toBe(expected);

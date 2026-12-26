@@ -20,6 +20,7 @@ test.each([
   { initial: [first, second], value: third, options: {}, spaces: 2 },
   { initial: [first, second], value: third, options: { pretty: false }, spaces: 0 },
   { initial: [first, second], value: third, options: { indent: 4 }, spaces: 4 },
+  { initial: [first], value: {}, options: { indent: 12 }, spaces: 10 },
   { initial: [first], value: {}, options: {}, spaces: 2 },
   { initial: [first], value: [second, third], options: {}, spaces: 2 },
   { initial: [first], value: [second, third], options: { pretty: false }, spaces: 0 },
@@ -47,4 +48,16 @@ test("rejects an empty file when initArray is false", async () => {
   ).rejects.toThrow(
     "The file does not contain a valid JSON array. Please ensure the file contains a valid JSON array before appending data.",
   );
+});
+
+test("rejects an open error even with reused writer options", async () => {
+  const error = new Error("open failed");
+  const options = {
+    fileOpen: async () => {
+      throw error;
+    },
+    suppressThresholdFlushErrors: true,
+    logger: { error() {} },
+  };
+  await expect(jappend("/file", 1, options)).rejects.toBe(error);
 });

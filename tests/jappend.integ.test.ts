@@ -100,3 +100,20 @@ async function verifyFileContent(fileName: string, expectedContent: unknown): Pr
   const content = await fs.readFile(fileName, "utf8");
   expect(JSON.parse(content)).toEqual(expectedContent);
 }
+
+test("serializes concurrent appends across both APIs", async () => {
+  const file = await createTestJsonFileWithContent([]);
+  await Promise.all([jappend(file, 1), newJappendWriter(file).append(2), jappend(file, 3)]);
+  await verifyFileContent(file, [1, 2, 3]);
+});
+
+test("a file read returns the supplied buffer", async () => {
+  const file = await createTestJsonFileWithContent([]);
+  const handle = await fs.open(file);
+  try {
+    const buffer = Buffer.alloc(2);
+    expect((await handle.read(buffer, 0, 2, 0)).buffer).toBe(buffer);
+  } finally {
+    await handle.close();
+  }
+});

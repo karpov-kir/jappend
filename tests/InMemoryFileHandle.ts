@@ -63,7 +63,7 @@ export class InMemoryFileHandle {
     const start = Math.min(position, this.#content.length);
     const bytesRead = this.#content.copy(buffer, offset, start, start + length);
 
-    return Promise.resolve({ bytesRead } as FileReadResult<T>);
+    return { bytesRead, buffer };
   }
 
   /**

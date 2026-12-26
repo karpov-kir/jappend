@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Custom file handles must support `truncate` to restore the file length after a partial write.
+
+### Fixed
+
+- Concurrent writes to the same resolved path now run in sequence within one library instance.
+- Failed flushes retain large batches and restore partial writes. `jappend` always reports write errors.
+- Appends handle short reads and long whitespace tails without allocating padding. Indentation stops at ten spaces.
+- `InMemoryFileHandle.read` returns the supplied buffer.
+
 ## 2.0.0 - 2026-11-10
 
 ### Fixed

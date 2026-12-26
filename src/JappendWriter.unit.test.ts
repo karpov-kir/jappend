@@ -297,13 +297,15 @@ describe("Flushing", () => {
     );
   });
 
-  test("pads the entries to cover a closing tail longer than they are", async () => {
-    const initialContent = "[\n  1" + " ".repeat(40) + "\n]";
+  test("preserves a long whitespace tail without writing it all", async () => {
+    const initialContent = "[\n  1" + " ".repeat(9000) + "\n]";
     const inMemoryFileHandle = new InMemoryFileHandle({ initialContent });
     const jappendWriter = newJappendWriter("/file", { fileOpen: async () => inMemoryFileHandle });
 
+    const writes = vi.spyOn(inMemoryFileHandle, "write");
     await jappendWriter.append(2);
 
+    for (const [bytes] of writes.mock.calls) expect(bytes.length).toBeLessThanOrEqual(4096);
     expect(JSON.parse(inMemoryFileHandle.content)).toEqual([1, 2]);
     expect(inMemoryFileHandle.content).toHaveLength(initialContent.length);
   });
@@ -489,4 +491,81 @@ describe("Fire-and-forget", () => {
       "Error flushing buffer on threshold: Error: Write error",
     );
   });
+});
+
+test("retains a large failed batch before later entries", async () => {
+  const handle = new InMemoryFileHandle();
+  const writer = newJappendWriter("/file", {
+    fileOpen: async () => handle,
+    bufferFlushThreshold: Infinity,
+    pretty: false,
+  });
+  const error = new Error("stat failed");
+  vi.spyOn(handle, "stat").mockRejectedValueOnce(error);
+  for (let i = 0; i < 200000; i++) await writer.append(i);
+  await expect(writer.flush()).rejects.toBe(error);
+  await writer.append("last");
+  await writer.flush();
+  const entries = JSON.parse(handle.content);
+  expect(entries).toHaveLength(200001);
+  expect(entries.slice(-2)).toEqual([199999, "last"]);
+});
+
+test("fills a short read before scanning the tail", async () => {
+  const handle = new InMemoryFileHandle({ initialContent: "[1]" });
+  vi.spyOn(handle, "read").mockImplementationOnce(async (buffer) => {
+    if (!Buffer.isBuffer(buffer)) throw new Error("expected a buffer");
+    return handle.read(buffer, 0, 1, 0);
+  });
+  await newJappendWriter("/file", { fileOpen: async () => handle, pretty: false }).append(2);
+  expect(handle.content).toBe("[1,2]");
+});
+
+test("rejects unexpected EOF without writing", async () => {
+  const handle = new InMemoryFileHandle({ initialContent: "[1]" });
+  vi.spyOn(handle, "read").mockResolvedValueOnce({ bytesRead: 0, buffer: Buffer.alloc(0) });
+  await expect(
+    newJappendWriter("/file", { fileOpen: async () => handle }).append(2),
+  ).rejects.toThrow(/unexpected EOF/i);
+  expect(handle.content).toBe("[1]");
+});
+
+test.each(["", "[1]", "[1  ]\n"])(
+  "restores %j after a partial write and retries once",
+  async (initialContent) => {
+    const handle = new InMemoryFileHandle({ initialContent });
+    const writer = newJappendWriter("/file", { fileOpen: async () => handle });
+    const write = handle.write.bind(handle);
+    vi.spyOn(handle, "write")
+      .mockImplementationOnce(async () => write("xxxxxx", initialContent ? 2 : 0))
+      .mockResolvedValueOnce({ bytesWritten: 0, buffer: "" });
+    await expect(writer.append("second")).rejects.toThrow();
+    expect(handle.content).toBe(initialContent);
+    await writer.flush();
+    expect(JSON.parse(handle.content)).toEqual(initialContent ? [1, "second"] : ["second"]);
+  },
+);
+
+test("reports both write and restoration errors", async () => {
+  const handle = new InMemoryFileHandle({ initialContent: "[1]" });
+  const write = handle.write.bind(handle);
+  const failure = new Error("disk full");
+  const restore = new Error("restore failed");
+  vi.spyOn(handle, "write")
+    .mockImplementationOnce(async () => write(",", 2))
+    .mockRejectedValueOnce(failure)
+    .mockRejectedValueOnce(restore);
+  await expect(
+    newJappendWriter("/file", { fileOpen: async () => handle }).append(2),
+  ).rejects.toMatchObject({ errors: [failure, restore] });
+});
+
+test("a close failure leaves the completed batch on disk and out of the buffer", async () => {
+  const handle = new InMemoryFileHandle();
+  const writer = newJappendWriter("/file", { fileOpen: async () => handle });
+  const error = new Error("close failed");
+  vi.spyOn(handle, "close").mockRejectedValueOnce(error);
+  await expect(writer.append(1)).rejects.toBe(error);
+  await writer.flush();
+  expect(JSON.parse(handle.content)).toEqual([1]);
 });

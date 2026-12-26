@@ -13,11 +13,13 @@ export async function jappend(
   filePath: string,
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   newData: any,
-  options: JappendOptions = {},
+  { pretty, initArray, indent, fileOpen }: JappendOptions = {},
 ): Promise<void> {
   const jappendWriter = new JappendWriter(filePath, {
-    ...options,
-    bufferFlushThreshold: 1,
+    pretty,
+    initArray,
+    indent,
+    fileOpen,
   });
 
   await jappendWriter.append(newData);

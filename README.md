@@ -28,9 +28,13 @@ await writer.flush({ shutdown: true });
 
 `jappend` opens and closes the file for each value. `newJappendWriter` buffers values. Call `flush({ shutdown: true })` when writing ends. Later `append` calls drop their data.
 
-A failed flush keeps its entries buffered. An explicit `flush` rejects on error. `suppressThresholdFlushErrors` sends errors from threshold-triggered flushes that `append` starts to `logger`.
+Calls through one loaded copy of the library take turns writing to the same resolved path. Use one path per file. Across processes, worker threads or separate copies of the library, give one writer exclusive access.
 
-Set `pretty` and `indent` to format output. Set `initArray` to `false` to reject missing or empty files. A custom `fileOpen` must open a positioned read-write handle outside append mode. With `initArray` enabled, it receives `O_RDWR | O_CREAT`. With `initArray` disabled, it receives `r+`. If a write fails before changing any bytes, the array stays valid.
+A writer keeps failed and unwritten batches buffered. Retry with `flush()`. A close error can occur after a successful write. Submitting those entries again can duplicate them. If a partial write fails, the writer restores the original bytes and file length. If restoration also fails, inspect the file before retrying. The `AggregateError` contains both errors.
+
+An explicit `flush` rejects on error. `suppressThresholdFlushErrors` sends errors from threshold-triggered flushes that `append` starts to `logger`.
+
+Set `pretty` and `indent` to format output. Set `initArray` to `false` to reject missing or empty files. A custom `fileOpen` must open a positioned read-write handle outside append mode. The handle must support `truncate` for recovery. With `initArray` enabled, it receives `O_RDWR | O_CREAT`. With `initArray` disabled, it receives `r+`. If a write fails before changing any bytes, the array stays valid.
 
 The source declarations list the API options. [`jappend` options](https://github.com/karpov-kir/jappend/blob/main/src/jappend.ts) [Writer options](https://github.com/karpov-kir/jappend/blob/main/src/JappendWriter.ts)
 
