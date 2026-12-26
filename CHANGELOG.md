@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Queued writes keep their destination when the working directory changes.
+- A close failure no longer hides write or recovery errors.
 - Concurrent writes to the same resolved path now run in sequence within one library instance.
 - Failed flushes retain large batches and restore partial writes. `jappend` always reports write errors.
 - Appends handle short reads and long whitespace tails without allocating padding. Indentation stops at ten spaces.

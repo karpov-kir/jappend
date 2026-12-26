@@ -299,15 +299,15 @@ describe("Flushing", () => {
 
   test("preserves a long whitespace tail without writing it all", async () => {
     const initialContent = "[\n  1" + " ".repeat(9000) + "\n]";
-    const inMemoryFileHandle = new InMemoryFileHandle({ initialContent });
-    const jappendWriter = newJappendWriter("/file", { fileOpen: async () => inMemoryFileHandle });
+    const handle = new InMemoryFileHandle({ initialContent });
+    const writes = vi.spyOn(handle, "write");
 
-    const writes = vi.spyOn(inMemoryFileHandle, "write");
-    await jappendWriter.append(2);
+    await newJappendWriter("/file", { fileOpen: async () => handle }).append(2);
 
-    for (const [bytes] of writes.mock.calls) expect(bytes.length).toBeLessThanOrEqual(4096);
-    expect(JSON.parse(inMemoryFileHandle.content)).toEqual([1, 2]);
-    expect(inMemoryFileHandle.content).toHaveLength(initialContent.length);
+    const total = writes.mock.calls.reduce((sum, [bytes]) => sum + bytes.length, 0);
+    expect(total).toBeLessThanOrEqual(4096);
+    expect(JSON.parse(handle.content)).toEqual([1, 2]);
+    expect(handle.content).toHaveLength(initialContent.length);
   });
 
   test("writes the bytes of entries with non-ASCII text", async () => {
@@ -546,19 +546,26 @@ test.each(["", "[1]", "[1  ]\n"])(
   },
 );
 
-test("reports both write and restoration errors", async () => {
-  const handle = new InMemoryFileHandle({ initialContent: "[1]" });
-  const write = handle.write.bind(handle);
-  const failure = new Error("disk full");
-  const restore = new Error("restore failed");
-  vi.spyOn(handle, "write")
-    .mockImplementationOnce(async () => write(",", 2))
-    .mockRejectedValueOnce(failure)
-    .mockRejectedValueOnce(restore);
-  await expect(
-    newJappendWriter("/file", { fileOpen: async () => handle }).append(2),
-  ).rejects.toMatchObject({ errors: [failure, restore] });
-});
+test.each([false, true])(
+  "reports write and restoration errors when close fails: %s",
+  async (closeFails) => {
+    const handle = new InMemoryFileHandle({ initialContent: "[1]" });
+    const write = handle.write.bind(handle);
+    const failure = new Error("disk full");
+    const restore = new Error("restore failed");
+    const close = new Error("close failed");
+    if (closeFails) vi.spyOn(handle, "close").mockRejectedValueOnce(close);
+    vi.spyOn(handle, "write")
+      .mockImplementationOnce(async () => write(",", 2))
+      .mockRejectedValueOnce(failure)
+      .mockRejectedValueOnce(restore);
+    await expect(
+      newJappendWriter("/file", { fileOpen: async () => handle }).append(2),
+    ).rejects.toMatchObject({
+      errors: closeFails ? [failure, restore, close] : [failure, restore],
+    });
+  },
+);
 
 test("a close failure leaves the completed batch on disk and out of the buffer", async () => {
   const handle = new InMemoryFileHandle();

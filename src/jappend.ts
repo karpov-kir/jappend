@@ -6,8 +6,8 @@ export interface JappendOptions extends Pick<
 > {}
 
 /**
- * Appends `newData` as one entry to the JSON array in `filePath`. Each call opens and closes the
- * file, so {@link newJappendWriter} is faster for many entries.
+ * Appends one entry to the array in `filePath`. A close error can follow a successful append.
+ * Retrying can duplicate the entry.
  */
 export async function jappend(
   filePath: string,

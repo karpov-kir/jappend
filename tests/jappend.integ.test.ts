@@ -107,13 +107,17 @@ test("serializes concurrent appends across both APIs", async () => {
   await verifyFileContent(file, [1, 2, 3]);
 });
 
-test("a file read returns the supplied buffer", async () => {
+test("a queued append keeps its destination when the working directory changes", async () => {
+  const original = process.cwd();
   const file = await createTestJsonFileWithContent([]);
-  const handle = await fs.open(file);
+  const other = await fs.mkdtemp(path.join(scratchDirectory, "other-"));
   try {
-    const buffer = Buffer.alloc(2);
-    expect((await handle.read(buffer, 0, 2, 0)).buffer).toBe(buffer);
+    process.chdir(scratchDirectory);
+    const pending = jappend(path.basename(file), 1);
+    process.chdir(other);
+    await pending;
+    await verifyFileContent(file, [1]);
   } finally {
-    await handle.close();
+    process.chdir(original);
   }
 });

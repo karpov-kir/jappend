@@ -21,7 +21,7 @@ export interface WriterOptions {
   fileOpen?: (path: PathLike, flags?: string | number, mode?: Mode) => Promise<MinimalFileHandle>;
   /** Formats the JSON with newlines and `indent` spaces. Defaults to `true`. */
   pretty?: boolean;
-  /** Sets the spaces per indent level when `pretty` is `true`. Defaults to `2`. */
+  /** Sets spaces per pretty indent, up to 10. Defaults to 2. */
   indent?: number;
   /**
    * Creates a missing file and starts the array in an empty file. Defaults to `true`. With `false`,
@@ -109,7 +109,7 @@ export class JappendWriter {
   private async ensureAllIsFlushed(path: string) {
     try {
       while (this.buffer.length > 0) {
-        await this.writeBufferThroughOneHandle();
+        await this.writeBufferThroughOneHandle(path);
       }
     } finally {
       if (pendingWrites.get(path) === this.flushPromise) pendingWrites.delete(path);
@@ -121,11 +121,11 @@ export class JappendWriter {
    * Opens the file once, writes the buffer until it is empty and closes the file. On a failure,
    * puts the entries of the failed write back at the front of the buffer.
    */
-  private async writeBufferThroughOneHandle() {
+  private async writeBufferThroughOneHandle(path: string) {
     // The writer opens the file read-write without append mode. On Linux an append-mode handle
     // writes at the end and ignores the position.
     const fileHandle = await this.options.fileOpen(
-      this.filePath,
+      this.options.fileOpen === fs.open ? path : this.filePath,
       this.options.initArray ? constants.O_RDWR | constants.O_CREAT : "r+",
     );
     let dataToWrite: unknown[] = [];
@@ -138,10 +138,18 @@ export class JappendWriter {
       }
     } catch (error) {
       this.buffer = dataToWrite.concat(this.buffer);
+      try {
+        await fileHandle.close();
+      } catch (closeError) {
+        const errors = error instanceof AggregateError ? error.errors : [error];
+        throw new AggregateError(
+          [...errors, closeError],
+          "Failed to write and close the JSON array",
+        );
+      }
       throw error;
-    } finally {
-      await fileHandle.close();
     }
+    await fileHandle.close();
   }
 
   /** Replaces the array tail or starts an array after any leading whitespace. */
