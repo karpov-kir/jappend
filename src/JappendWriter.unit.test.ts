@@ -562,10 +562,24 @@ test.each([false, true])(
     await expect(
       newJappendWriter("/file", { fileOpen: async () => handle }).append(2),
     ).rejects.toMatchObject({
-      errors: closeFails ? [failure, restore, close] : [failure, restore],
+      errors: closeFails ? [{ errors: [failure, restore] }, close] : [failure, restore],
     });
   },
 );
+
+test("preserves the handle's aggregate error when close also fails", async () => {
+  const handle = new InMemoryFileHandle();
+  const failure = new AggregateError([], "write failed", { cause: new Error("disk full") });
+  const close = new Error("close failed");
+  vi.spyOn(handle, "write").mockRejectedValueOnce(failure);
+  vi.spyOn(handle, "close").mockRejectedValueOnce(close);
+
+  const writer = newJappendWriter("/file", { fileOpen: async () => handle });
+  const error = await writer.append(1).catch((reason: unknown) => reason);
+  if (!(error instanceof AggregateError)) throw error;
+  expect(error.errors[0]).toBe(failure);
+  expect(error.errors[1]).toBe(close);
+});
 
 test("a close failure leaves the completed batch on disk and out of the buffer", async () => {
   const handle = new InMemoryFileHandle();

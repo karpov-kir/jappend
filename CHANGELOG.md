@@ -9,11 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Custom file openers receive an absolute path captured when the flush starts.
 - Custom file handles must support `truncate` to restore the file length after a partial write.
 
 ### Fixed
 
 - Queued writes keep their destination when the working directory changes.
+- Appends follow directory symlinks before traversing `..`.
 - A close failure no longer hides write or recovery errors.
 - Concurrent writes to the same resolved path now run in sequence within one library instance.
 - Failed flushes retain large batches and restore partial writes. `jappend` always reports write errors.

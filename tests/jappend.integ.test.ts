@@ -107,17 +107,35 @@ test("serializes concurrent appends across both APIs", async () => {
   await verifyFileContent(file, [1, 2, 3]);
 });
 
-test("a queued append keeps its destination when the working directory changes", async () => {
-  const original = process.cwd();
-  const file = await createTestJsonFileWithContent([]);
-  const other = await fs.mkdtemp(path.join(scratchDirectory, "other-"));
-  try {
-    process.chdir(scratchDirectory);
-    const pending = jappend(path.basename(file), 1);
-    process.chdir(other);
-    await pending;
-    await verifyFileContent(file, [1]);
-  } finally {
-    process.chdir(original);
-  }
+test("follows a directory symlink before traversing its parent", async () => {
+  const target = path.join(scratchDirectory, "target");
+  const child = path.join(target, "child");
+  const link = path.join(scratchDirectory, "link");
+  await fs.mkdir(child, { recursive: true });
+  await fs.symlink(child, link, "dir");
+  const other = await createTestJsonFileWithContent([]);
+  const name = path.basename(other);
+
+  await jappend(`${link}/../${name}`, 1);
+
+  await verifyFileContent(other, []);
+  await verifyFileContent(path.join(target, name), [1]);
 });
+
+test.each([undefined, fs.open.bind(fs)])(
+  "keeps the queued destination across chdir with opener %s",
+  async (fileOpen) => {
+    const original = process.cwd();
+    const file = await createTestJsonFileWithContent([]);
+    const other = await fs.mkdtemp(path.join(scratchDirectory, "other-"));
+    try {
+      process.chdir(scratchDirectory);
+      const pending = jappend(path.basename(file), 1, { fileOpen });
+      process.chdir(other);
+      await pending;
+      await verifyFileContent(file, [1]);
+    } finally {
+      process.chdir(original);
+    }
+  },
+);

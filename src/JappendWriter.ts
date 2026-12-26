@@ -1,7 +1,7 @@
 import { constants, type Mode, type PathLike } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import fs from "node:fs/promises";
-import { resolve } from "node:path";
+import { isAbsolute, resolve, sep } from "node:path";
 
 import { removeFirstAndLastBrackets } from "./utils.js";
 
@@ -106,13 +106,13 @@ export class JappendWriter {
    * Writes the buffer until it stays empty, including entries appended while the file closes. Ends
    * the flush in the step that sees the empty buffer, so a later `append` starts a new one.
    */
-  private async ensureAllIsFlushed(path: string) {
+  private async ensureAllIsFlushed(path: string, queueKey: string) {
     try {
       while (this.buffer.length > 0) {
         await this.writeBufferThroughOneHandle(path);
       }
     } finally {
-      if (pendingWrites.get(path) === this.flushPromise) pendingWrites.delete(path);
+      if (pendingWrites.get(queueKey) === this.flushPromise) pendingWrites.delete(queueKey);
       this.flushPromise = undefined;
     }
   }
@@ -125,7 +125,7 @@ export class JappendWriter {
     // The writer opens the file read-write without append mode. On Linux an append-mode handle
     // writes at the end and ignores the position.
     const fileHandle = await this.options.fileOpen(
-      this.options.fileOpen === fs.open ? path : this.filePath,
+      path,
       this.options.initArray ? constants.O_RDWR | constants.O_CREAT : "r+",
     );
     let dataToWrite: unknown[] = [];
@@ -141,11 +141,7 @@ export class JappendWriter {
       try {
         await fileHandle.close();
       } catch (closeError) {
-        const errors = error instanceof AggregateError ? error.errors : [error];
-        throw new AggregateError(
-          [...errors, closeError],
-          "Failed to write and close the JSON array",
-        );
+        throw new AggregateError([error, closeError], "Failed to write and close the JSON array");
       }
       throw error;
     }
@@ -192,11 +188,15 @@ export class JappendWriter {
     }
 
     if (!this.flushPromise && this.buffer.length > 0) {
-      const path = resolve(this.filePath);
-      const previous = pendingWrites.get(path) ?? Promise.resolve();
-      const flush = () => this.ensureAllIsFlushed(path);
+      // Only normalize the queue key. The filesystem must follow symlinks before handling `..`.
+      const path = isAbsolute(this.filePath)
+        ? this.filePath
+        : `${process.cwd()}${sep}${this.filePath}`;
+      const queueKey = resolve(path);
+      const previous = pendingWrites.get(queueKey) ?? Promise.resolve();
+      const flush = () => this.ensureAllIsFlushed(path, queueKey);
       this.flushPromise = previous.then(flush, flush);
-      pendingWrites.set(path, this.flushPromise);
+      pendingWrites.set(queueKey, this.flushPromise);
     }
 
     return this.flushPromise;
