@@ -7,19 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
-
-- Custom file openers receive an absolute path captured when the flush starts.
-- Custom file handles must support `truncate` to restore the file length after a partial write.
-
 ### Fixed
 
-- Queued writes keep their destination when the working directory changes.
-- Appends follow directory symlinks before traversing `..`.
-- A close failure no longer hides write or recovery errors.
-- Concurrent writes to the same resolved path now run in sequence within one library instance.
-- Failed flushes retain large batches and restore partial writes. `jappend` always reports write errors.
-- Appends handle short reads and long whitespace tails without allocating padding. Indentation stops at ten spaces.
+- Failed flushes keep large batches in order for retry.
+- `jappend` ignores writer-only options and reports write errors.
+- Appends handle short reads when scanning the end of the array.
 - `InMemoryFileHandle.read` returns the supplied buffer.
 
 ## 2.0.0 - 2026-11-10

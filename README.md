@@ -28,13 +28,13 @@ await writer.flush({ shutdown: true });
 
 `jappend` opens and closes the file for each value. `newJappendWriter` buffers values. Call `flush({ shutdown: true })` when writing ends. Later `append` calls drop their data.
 
-Calls through one loaded copy of the library take turns writing to the same resolved path. Use one path per file. Across processes, worker threads or separate copies of the library, give one writer exclusive access.
+Use only one writer per file at a time.
 
-A writer keeps failed and unwritten batches buffered. Retry with `flush()`. A close error can occur after a successful write. Submitting those entries again can duplicate them. If a partial write fails, the writer restores the original bytes and file length. If restoration also fails, inspect the file before retrying. The `AggregateError` contains both errors.
+A writer keeps failed and unwritten batches buffered. If a write fails after changing part of the file, inspect the file before retrying with `flush()`. A close error can occur after a successful write. Submitting those entries again can duplicate them.
 
 An explicit `flush` rejects on error. `suppressThresholdFlushErrors` sends errors from threshold-triggered flushes that `append` starts to `logger`.
 
-Set `pretty` and `indent` to format output. Set `initArray` to `false` to reject missing or empty files. A custom `fileOpen` must open a positioned read-write handle outside append mode. The handle must support `truncate` for recovery. With `initArray` enabled, it receives `O_RDWR | O_CREAT`. With `initArray` disabled, it receives `r+`. If a write fails before changing any bytes, the array stays valid.
+Set `pretty` and `indent` to format output. Set `initArray` to `false` to reject missing or empty files. A custom `fileOpen` must open a positioned read-write handle outside append mode. With `initArray` enabled, it receives `O_RDWR | O_CREAT`. With `initArray` disabled, it receives `r+`. If a write fails before changing any bytes, the array stays valid.
 
 The source declarations list the API options. [`jappend` options](https://github.com/karpov-kir/jappend/blob/main/src/jappend.ts) [Writer options](https://github.com/karpov-kir/jappend/blob/main/src/JappendWriter.ts)
 

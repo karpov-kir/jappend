@@ -100,39 +100,3 @@ async function verifyFileContent(fileName: string, expectedContent: unknown): Pr
   const content = await fs.readFile(fileName, "utf8");
   expect(JSON.parse(content)).toEqual(expectedContent);
 }
-
-test("serializes concurrent appends across both APIs", async () => {
-  const file = await createTestJsonFileWithContent([]);
-  await Promise.all([jappend(file, 1), newJappendWriter(file).append(2), jappend(file, 3)]);
-  await verifyFileContent(file, [1, 2, 3]);
-});
-
-test("follows a directory symlink before traversing its parent", async () => {
-  const target = path.join(scratchDirectory, "target");
-  const child = path.join(target, "child");
-  const link = path.join(scratchDirectory, "link");
-  await fs.mkdir(child, { recursive: true });
-  await fs.symlink(child, link, "dir");
-  const other = await createTestJsonFileWithContent([]);
-  const name = path.basename(other);
-
-  await jappend(`${link}/../${name}`, 1);
-
-  await verifyFileContent(other, []);
-  await verifyFileContent(path.join(target, name), [1]);
-});
-
-test("keeps the queued destination across chdir", async () => {
-  const original = process.cwd();
-  const file = await createTestJsonFileWithContent([]);
-  const other = await fs.mkdtemp(path.join(scratchDirectory, "other-"));
-  try {
-    process.chdir(scratchDirectory);
-    const pending = jappend(path.basename(file), 1, { fileOpen: fs.open });
-    process.chdir(other);
-    await pending;
-    await verifyFileContent(file, [1]);
-  } finally {
-    process.chdir(original);
-  }
-});

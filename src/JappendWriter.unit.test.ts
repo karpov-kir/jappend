@@ -495,40 +495,6 @@ test("rejects unexpected EOF without writing", async () => {
   expect(handle.content).toBe("[1]");
 });
 
-test.each(["", "[1]", "[1  ]\n"])(
-  "restores %j after a partial write and retries once",
-  async (initialContent) => {
-    const handle = new InMemoryFileHandle({ initialContent });
-    const writer = newJappendWriter("/file", { fileOpen: async () => handle });
-    const write = handle.write.bind(handle);
-    vi.spyOn(handle, "write")
-      .mockImplementationOnce(async () => write("xxxxxx", initialContent ? 2 : 0))
-      .mockResolvedValueOnce({ bytesWritten: 0, buffer: "" });
-    await expect(writer.append("second")).rejects.toThrow();
-    expect(handle.content).toBe(initialContent);
-    await writer.flush();
-    expect(JSON.parse(handle.content)).toEqual(initialContent ? [1, "second"] : ["second"]);
-  },
-);
-
-test("reports write and recovery failures even if closing fails", async () => {
-  const handle = new InMemoryFileHandle({ initialContent: "[1]" });
-  const write = handle.write.bind(handle);
-  const failure = new Error("disk full");
-  const restore = new Error("restore failed");
-  const close = new Error("close failed");
-  vi.spyOn(handle, "close").mockRejectedValueOnce(close);
-  vi.spyOn(handle, "write")
-    .mockImplementationOnce(async () => write(",", 2))
-    .mockRejectedValueOnce(failure)
-    .mockRejectedValueOnce(restore);
-  await expect(
-    newJappendWriter("/file", { fileOpen: async () => handle }).append(2),
-  ).rejects.toMatchObject({
-    errors: [{ errors: [failure, restore] }, close],
-  });
-});
-
 test("a close failure leaves the completed batch on disk and out of the buffer", async () => {
   const handle = new InMemoryFileHandle();
   const writer = newJappendWriter("/file", { fileOpen: async () => handle });

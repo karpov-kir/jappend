@@ -20,7 +20,7 @@ test.each([
   { initial: [first, second], value: third, options: {}, spaces: 2 },
   { initial: [first, second], value: third, options: { pretty: false }, spaces: 0 },
   { initial: [first, second], value: third, options: { indent: 4 }, spaces: 4 },
-  { initial: [first], value: {}, options: { indent: 12 }, spaces: 10 },
+  { initial: [first], value: {}, options: {}, spaces: 2 },
   { initial: [first], value: [second, third], options: {}, spaces: 2 },
   { initial: [first], value: " \n ", options: {}, spaces: 2 },
 ])(

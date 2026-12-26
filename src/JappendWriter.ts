@@ -1,12 +1,11 @@
 import { constants, type Mode, type PathLike } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import fs from "node:fs/promises";
-import { isAbsolute, resolve, sep } from "node:path";
 
 import { removeFirstAndLastBrackets } from "./utils.js";
 
 /** Lists the `FileHandle` methods the writer calls. A test can pass an `InMemoryFileHandle`. */
-export type MinimalFileHandle = Pick<FileHandle, "read" | "write" | "close" | "stat" | "truncate">;
+export type MinimalFileHandle = Pick<FileHandle, "read" | "write" | "close" | "stat">;
 
 export interface WriterOptions {
   /**
@@ -21,7 +20,7 @@ export interface WriterOptions {
   fileOpen?: (path: PathLike, flags?: string | number, mode?: Mode) => Promise<MinimalFileHandle>;
   /** Formats the JSON with newlines and `indent` spaces. Defaults to `true`. */
   pretty?: boolean;
-  /** Sets spaces per pretty indent, up to 10. Defaults to 2. */
+  /** Sets the spaces per indent level when `pretty` is `true`. Defaults to `2`. */
   indent?: number;
   /**
    * Creates a missing file and starts the array in an empty file. Defaults to `true`. With `false`,
@@ -61,7 +60,7 @@ export class JappendWriter {
 
     this.options = {
       pretty,
-      indent: pretty ? Math.min(options.indent ?? 2, 10) : 0,
+      indent: pretty ? (options.indent ?? 2) : 0,
       initArray: options.initArray ?? true,
       fileOpen: options.fileOpen ?? fs.open,
       bufferFlushThreshold: options.bufferFlushThreshold ?? 1,
@@ -106,13 +105,12 @@ export class JappendWriter {
    * Writes the buffer until it stays empty, including entries appended while the file closes. Ends
    * the flush in the step that sees the empty buffer, so a later `append` starts a new one.
    */
-  private async ensureAllIsFlushed(path: string, queueKey: string) {
+  private async ensureAllIsFlushed() {
     try {
       while (this.buffer.length > 0) {
-        await this.writeBufferThroughOneHandle(path);
+        await this.writeBufferThroughOneHandle();
       }
     } finally {
-      if (pendingWrites.get(queueKey) === this.flushPromise) pendingWrites.delete(queueKey);
       this.flushPromise = undefined;
     }
   }
@@ -121,11 +119,11 @@ export class JappendWriter {
    * Opens the file once, writes the buffer until it is empty and closes the file. On a failure,
    * puts the entries of the failed write back at the front of the buffer.
    */
-  private async writeBufferThroughOneHandle(path: string) {
+  private async writeBufferThroughOneHandle() {
     // The writer opens the file read-write without append mode. On Linux an append-mode handle
     // writes at the end and ignores the position.
     const fileHandle = await this.options.fileOpen(
-      path,
+      this.filePath,
       this.options.initArray ? constants.O_RDWR | constants.O_CREAT : "r+",
     );
     let dataToWrite: unknown[] = [];
@@ -138,17 +136,17 @@ export class JappendWriter {
       }
     } catch (error) {
       this.buffer = dataToWrite.concat(this.buffer);
-      try {
-        await fileHandle.close();
-      } catch (closeError) {
-        throw new AggregateError([error, closeError], "Failed to write and close the JSON array");
-      }
       throw error;
+    } finally {
+      await fileHandle.close();
     }
-    await fileHandle.close();
   }
 
-  /** Replaces the array tail or starts an array after any leading whitespace. */
+  /**
+   * Writes the entries over the closing bracket, padded with spaces to the length of the old tail,
+   * so nothing of the old tail is left to cut off. A write that fails without writing anything
+   * leaves the array as it was.
+   */
   private async writeEntries(fileHandle: MinimalFileHandle, dataToWrite: unknown[]) {
     const { size } = await fileHandle.stat();
     const arrayEnd = await findArrayEnd(fileHandle, size);
@@ -157,12 +155,7 @@ export class JappendWriter {
       if (!this.options.initArray) {
         throw new Error(NOT_AN_ARRAY);
       }
-      await replaceTail(
-        fileHandle,
-        JSON.stringify(dataToWrite, null, this.options.indent),
-        size,
-        size,
-      );
+      await writeAll(fileHandle, JSON.stringify(dataToWrite, null, this.options.indent), size);
       return;
     }
 
@@ -174,7 +167,9 @@ export class JappendWriter {
     // In pretty mode the writer starts a new line after the last value, so it writes over the
     // whitespace before the bracket.
     const writePosition = this.options.pretty ? valueEnd : closingBracket;
-    await replaceTail(fileHandle, insertion, writePosition, size, closingBracket);
+    const padding = " ".repeat(Math.max(0, size - writePosition - Buffer.byteLength(insertion)));
+
+    await writeAll(fileHandle, insertion + padding, writePosition);
   }
 
   /**
@@ -188,22 +183,13 @@ export class JappendWriter {
     }
 
     if (!this.flushPromise && this.buffer.length > 0) {
-      // Only normalize the queue key. The filesystem must follow symlinks before handling `..`.
-      const path = isAbsolute(this.filePath)
-        ? this.filePath
-        : `${process.cwd()}${sep}${this.filePath}`;
-      const queueKey = resolve(path);
-      const previous = pendingWrites.get(queueKey) ?? Promise.resolve();
-      const flush = () => this.ensureAllIsFlushed(path, queueKey);
-      this.flushPromise = previous.then(flush, flush);
-      pendingWrites.set(queueKey, this.flushPromise);
+      this.flushPromise = this.ensureAllIsFlushed();
     }
 
     return this.flushPromise;
   }
 }
 
-const pendingWrites = new Map<string, Promise<void>>();
 const NOT_AN_ARRAY =
   "The file does not contain a valid JSON array. Please ensure the file contains a valid JSON array before appending data.";
 const OPENING_BRACKET = 0x5b;
@@ -252,7 +238,12 @@ async function* bytesFromTheEnd(fileHandle: MinimalFileHandle, end: number) {
     const start = Math.max(0, chunkEnd - chunk.length);
     const length = chunkEnd - start;
 
-    await readAll(fileHandle, chunk.subarray(0, length), start);
+    let offset = 0;
+    while (offset < length) {
+      const { bytesRead } = await fileHandle.read(chunk, offset, length - offset, start + offset);
+      if (!bytesRead) throw new Error("Unexpected EOF while reading the JSON array");
+      offset += bytesRead;
+    }
     for (let i = length - 1; i >= 0; i--) {
       yield { position: start + i, byte: chunk[i] };
     }
@@ -260,54 +251,14 @@ async function* bytesFromTheEnd(fileHandle: MinimalFileHandle, end: number) {
   }
 }
 
-async function readAll(file: MinimalFileHandle, bytes: Buffer, position: number) {
-  let offset = 0;
-  while (offset < bytes.length) {
-    const { bytesRead } = await file.read(bytes, offset, bytes.length - offset, position + offset);
-    if (!bytesRead) throw new Error("Unexpected EOF while reading the JSON array");
-    offset += bytesRead;
-  }
-}
-
-async function replaceTail(
-  file: MinimalFileHandle,
-  text: string,
-  position: number,
-  size: number,
-  bracket?: number,
-) {
+/**
+ * Writes all of `text` at `position`. A file system can write fewer bytes than asked, as on a full
+ * disk.
+ */
+async function writeAll(fileHandle: MinimalFileHandle, text: string, position: number) {
   const bytes = Buffer.from(text);
-  const original = Buffer.alloc(Math.min(size - position, bytes.length));
-  await readAll(file, original, position);
+  let written = 0;
 
-  const { bytesWritten } = await file.write(bytes, 0, bytes.length, position);
-  if (!bytesWritten) throw new Error("No bytes written to the JSON array");
-  try {
-    await writeAll(file, bytes, position, bytesWritten);
-    // Only the old bracket can be non-whitespace beyond the new array.
-    if (bracket !== undefined && bracket >= position + bytes.length) {
-      await writeAll(file, Buffer.from(" "), bracket);
-    }
-  } catch (error) {
-    try {
-      await writeAll(file, original, position);
-      if (position + bytes.length > size) await file.truncate(size);
-    } catch (restoreError) {
-      throw new AggregateError(
-        [error, restoreError],
-        "Failed to restore the JSON array after a write error",
-      );
-    }
-    throw error;
-  }
-}
-
-async function writeAll(
-  fileHandle: MinimalFileHandle,
-  bytes: Buffer,
-  position: number,
-  written = 0,
-) {
   while (written < bytes.length) {
     const { bytesWritten } = await fileHandle.write(
       bytes,
