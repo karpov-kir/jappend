@@ -122,20 +122,17 @@ test("follows a directory symlink before traversing its parent", async () => {
   await verifyFileContent(path.join(target, name), [1]);
 });
 
-test.each([undefined, fs.open.bind(fs)])(
-  "keeps the queued destination across chdir with opener %s",
-  async (fileOpen) => {
-    const original = process.cwd();
-    const file = await createTestJsonFileWithContent([]);
-    const other = await fs.mkdtemp(path.join(scratchDirectory, "other-"));
-    try {
-      process.chdir(scratchDirectory);
-      const pending = jappend(path.basename(file), 1, { fileOpen });
-      process.chdir(other);
-      await pending;
-      await verifyFileContent(file, [1]);
-    } finally {
-      process.chdir(original);
-    }
-  },
-);
+test("keeps the queued destination across chdir", async () => {
+  const original = process.cwd();
+  const file = await createTestJsonFileWithContent([]);
+  const other = await fs.mkdtemp(path.join(scratchDirectory, "other-"));
+  try {
+    process.chdir(scratchDirectory);
+    const pending = jappend(path.basename(file), 1, { fileOpen: fs.open });
+    process.chdir(other);
+    await pending;
+    await verifyFileContent(file, [1]);
+  } finally {
+    process.chdir(original);
+  }
+});

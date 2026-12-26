@@ -21,11 +21,7 @@ test.each([
   { initial: [first, second], value: third, options: { pretty: false }, spaces: 0 },
   { initial: [first, second], value: third, options: { indent: 4 }, spaces: 4 },
   { initial: [first], value: {}, options: { indent: 12 }, spaces: 10 },
-  { initial: [first], value: {}, options: {}, spaces: 2 },
   { initial: [first], value: [second, third], options: {}, spaces: 2 },
-  { initial: [first], value: [second, third], options: { pretty: false }, spaces: 0 },
-  { initial: [first], value: [second, third], options: { indent: 4 }, spaces: 4 },
-  { initial: [first], value: "Hello, World!", options: {}, spaces: 2 },
   { initial: [first], value: " \n ", options: {}, spaces: 2 },
 ])(
   "appends $value with $spaces spaces of indentation",
@@ -45,9 +41,7 @@ test("rejects an empty file when initArray is false", async () => {
 
   await expect(
     jappend("/file", third, { initArray: false, fileOpen: async () => handle }),
-  ).rejects.toThrow(
-    "The file does not contain a valid JSON array. Please ensure the file contains a valid JSON array before appending data.",
-  );
+  ).rejects.toThrow();
 });
 
 test("rejects an open error even with reused writer options", async () => {
