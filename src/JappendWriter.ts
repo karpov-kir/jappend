@@ -46,7 +46,7 @@ export interface WriterOptions {
  * file, so memory use does not grow with the file size.
  */
 export class JappendWriter {
-  private readonly buffer: unknown[] = [];
+  private buffer: unknown[] = [];
   private readonly options: Required<WriterOptions>;
   private flushPromise?: Promise<void>;
   private isShutdown = false;
@@ -56,13 +56,9 @@ export class JappendWriter {
     options: WriterOptions,
   ) {
     validateOptions(filePath, options);
-    this.options = this.convertOptions(options);
-  }
-
-  private convertOptions(options: WriterOptions): Required<WriterOptions> {
     const pretty = options.pretty ?? true;
 
-    return {
+    this.options = {
       pretty,
       indent: pretty ? (options.indent ?? 2) : 0,
       initArray: options.initArray ?? true,
@@ -73,10 +69,6 @@ export class JappendWriter {
         error: (message: string) => console.error(message),
       },
     };
-  }
-
-  private get isFull() {
-    return this.buffer.length >= this.options.bufferFlushThreshold;
   }
 
   /**
@@ -91,7 +83,7 @@ export class JappendWriter {
 
     this.buffer.push(newData);
 
-    if (this.isFull) {
+    if (this.buffer.length >= this.options.bufferFlushThreshold) {
       try {
         await this.flush();
       } catch (error) {
@@ -138,11 +130,12 @@ export class JappendWriter {
 
     try {
       while (this.buffer.length > 0) {
-        dataToWrite = this.buffer.splice(0, this.buffer.length);
+        dataToWrite = this.buffer;
+        this.buffer = [];
         await this.writeEntries(fileHandle, dataToWrite);
       }
     } catch (error) {
-      this.buffer.unshift(...dataToWrite);
+      this.buffer = dataToWrite.concat(this.buffer);
       throw error;
     } finally {
       await fileHandle.close();
@@ -169,7 +162,7 @@ export class JappendWriter {
     const { closingBracket, valueEnd, lastValueByte } = arrayEnd;
     const comma = lastValueByte === OPENING_BRACKET ? "" : ",";
     const newLine = this.options.pretty ? "\n" : "";
-    const indentation = this.options.pretty ? " ".repeat(this.options.indent) : "";
+    const indentation = " ".repeat(this.options.indent);
     const insertion = `${comma}${newLine}${indentation}${this.formatEntries(dataToWrite)}${newLine}]`;
     // In pretty mode the writer starts a new line after the last value, so it writes over the
     // whitespace before the bracket.
@@ -181,8 +174,8 @@ export class JappendWriter {
 
   /**
    * Writes the buffered entries to the file. A call made while a flush runs returns that flush.
-   * With `shutdown`, later `append` calls drop their data. A failed flush keeps its entries
-   * buffered.
+   * With `shutdown`, later `append` calls drop their data. Only failed and unwritten batches stay
+   * buffered. A close error can follow a successful write. Resubmitting it can duplicate entries.
    */
   async flush({ shutdown }: { shutdown?: boolean } = {}): Promise<void> {
     if (shutdown) {
@@ -208,9 +201,8 @@ function isJsonWhitespace(byte: number | undefined) {
 }
 
 /**
- * Returns the byte positions of the closing bracket and of the end of the value before it, and that
- * value's last byte, or nothing for a file of whitespace alone. Throws when the file does not end
- * in `]` after a value or `[`. Reads from the end in chunks, so any amount of whitespace works.
+ * Finds the final non-whitespace `]` and the preceding non-whitespace byte.
+ * Does not validate the preceding JSON. Returns undefined for whitespace alone.
  */
 async function findArrayEnd(fileHandle: MinimalFileHandle, size: number) {
   let closingBracket: number | undefined;
@@ -246,7 +238,12 @@ async function* bytesFromTheEnd(fileHandle: MinimalFileHandle, end: number) {
     const start = Math.max(0, chunkEnd - chunk.length);
     const length = chunkEnd - start;
 
-    await fileHandle.read(chunk, 0, length, start);
+    let offset = 0;
+    while (offset < length) {
+      const { bytesRead } = await fileHandle.read(chunk, offset, length - offset, start + offset);
+      if (!bytesRead) throw new Error("Unexpected EOF while reading the JSON array");
+      offset += bytesRead;
+    }
     for (let i = length - 1; i >= 0; i--) {
       yield { position: start + i, byte: chunk[i] };
     }
@@ -283,33 +280,19 @@ function validateOptions(filePath: string, options: WriterOptions) {
     throw new Error(`File path must be a non-empty string, but got "${filePath}"`);
   }
 
-  if (options.bufferFlushThreshold !== undefined) {
-    const isBufferFlushThresholdOneOrGreater = options.bufferFlushThreshold >= 1;
-    const isBufferFlushThresholdInteger = Number.isInteger(options.bufferFlushThreshold);
-    const isBufferFlushThresholdInfinity =
-      options.bufferFlushThreshold === Number.POSITIVE_INFINITY;
-
-    const isValid =
-      (isBufferFlushThresholdOneOrGreater && isBufferFlushThresholdInteger) ||
-      isBufferFlushThresholdInfinity;
-
-    if (!isValid) {
-      throw new Error(
-        `Entry buffer size must be one of: positive integer, Infinity, or undefined, but got ${options.bufferFlushThreshold}`,
-      );
-    }
+  const threshold = options.bufferFlushThreshold;
+  if (
+    threshold !== undefined &&
+    threshold !== Infinity &&
+    (!Number.isInteger(threshold) || threshold < 1)
+  ) {
+    throw new Error(
+      `Entry buffer size must be one of: positive integer, Infinity, or undefined, but got ${threshold}`,
+    );
   }
 
-  if (options.indent !== undefined) {
-    const isIndentZeroOrGreater = options.indent >= 0;
-    const isIndentInteger = Number.isInteger(options.indent);
-
-    const isValid = isIndentZeroOrGreater && isIndentInteger;
-
-    if (!isValid) {
-      throw new Error(
-        `Indent must be one of: positive integer, 0, or undefined, but got ${options.indent}`,
-      );
-    }
+  const indent = options.indent;
+  if (indent !== undefined && (!Number.isInteger(indent) || indent < 0)) {
+    throw new Error(`Indent must be one of: positive integer, 0, or undefined, but got ${indent}`);
   }
 }

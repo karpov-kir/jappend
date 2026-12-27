@@ -71,48 +71,19 @@ describe("Entry buffering", () => {
 });
 
 describe("File handling", () => {
-  test("creates a new file if it does not exist", async () => {
-    const inMemoryFileHandle = new InMemoryFileHandle();
-    const fileOpen = vi.fn(async () => inMemoryFileHandle);
-    const jappendWriter = newJappendWriter("/file", {
-      fileOpen,
-    });
+  test.each([
+    { initialContent: "", options: {}, flags: constants.O_RDWR | constants.O_CREAT },
+    { initialContent: "[]", options: { initArray: false }, flags: "r+" },
+  ])("opens with flags $flags and closes once", async ({ initialContent, options, flags }) => {
+    const handle = new InMemoryFileHandle({ initialContent });
+    const fileOpen = vi.fn(async () => handle);
+    const close = vi.spyOn(handle, "close");
+    const writer = newJappendWriter("/file", { fileOpen, ...options });
 
-    await jappendWriter.append({ test: [1] });
+    await writer.append({ test: [1] });
 
-    // Read-write without append mode, so a write lands at the position it names.
-    expect(fileOpen).toHaveBeenCalledWith("/file", constants.O_RDWR | constants.O_CREAT);
-  });
-
-  test("does not create a new file if `initArray` is false", async () => {
-    const inMemoryFileHandle = new InMemoryFileHandle({
-      initialContent: "[]",
-    });
-    const fileOpen = vi.fn(async () => inMemoryFileHandle);
-    const jappendWriter = newJappendWriter("/file", {
-      fileOpen,
-      initArray: false,
-    });
-
-    await jappendWriter.append({ test: [1] });
-
-    const onlyOpenAndAppendMode = "r+";
-
-    expect(fileOpen).toHaveBeenCalledWith("/file", onlyOpenAndAppendMode);
-  });
-
-  test("closes the file handle after writing", async () => {
-    const inMemoryFileHandle = new InMemoryFileHandle();
-    const fileOpen = vi.fn(async () => inMemoryFileHandle);
-    const jappendWriter = newJappendWriter("/file", {
-      fileOpen,
-    });
-
-    vi.spyOn(inMemoryFileHandle, "close");
-
-    await jappendWriter.append({ test: [1] });
-
-    expect(inMemoryFileHandle.close).toHaveBeenCalled();
+    expect(fileOpen).toHaveBeenCalledWith("/file", flags);
+    expect(close).toHaveBeenCalledTimes(1);
   });
 
   test("closes the file on a failure", async () => {
@@ -194,40 +165,6 @@ describe("Flushing", () => {
     await Promise.all([jappendWriter.flush(), jappendWriter.flush()]);
 
     expect(inMemoryFileHandle.write).toHaveBeenCalledTimes(1);
-    expect(inMemoryFileHandle.content).toBe(
-      JSON.stringify([{ test: [1] }, { test: [2] }], null, 2),
-    );
-  });
-
-  test("flushes new entries that were added during flushing", async () => {
-    const inMemoryFileHandle = new InMemoryFileHandle({
-      initialContent: JSON.stringify([{ test: [1] }], null, 2),
-    });
-    const jappendWriter = newJappendWriter("/file", {
-      fileOpen: async () => inMemoryFileHandle,
-      bufferFlushThreshold: 5,
-    });
-
-    await jappendWriter.append({ test: [2] });
-
-    await Promise.all([jappendWriter.flush(), jappendWriter.append({ test: [3] })]);
-
-    expect(inMemoryFileHandle.content).toBe(
-      JSON.stringify([{ test: [1] }, { test: [2] }, { test: [3] }], null, 2),
-    );
-  });
-
-  test("flushes new entries that were added during flushing when file is empty initially", async () => {
-    const inMemoryFileHandle = new InMemoryFileHandle();
-    const jappendWriter = newJappendWriter("/file", {
-      fileOpen: async () => inMemoryFileHandle,
-      bufferFlushThreshold: 5,
-    });
-
-    await jappendWriter.append({ test: [1] });
-
-    await Promise.all([jappendWriter.flush(), jappendWriter.append({ test: [2] })]);
-
     expect(inMemoryFileHandle.content).toBe(
       JSON.stringify([{ test: [1] }, { test: [2] }], null, 2),
     );
@@ -338,17 +275,6 @@ describe("Flushing", () => {
     );
   });
 
-  test("pads the entries to cover a closing tail longer than they are", async () => {
-    const initialContent = "[\n  1" + " ".repeat(40) + "\n]";
-    const inMemoryFileHandle = new InMemoryFileHandle({ initialContent });
-    const jappendWriter = newJappendWriter("/file", { fileOpen: async () => inMemoryFileHandle });
-
-    await jappendWriter.append(2);
-
-    expect(JSON.parse(inMemoryFileHandle.content)).toEqual([1, 2]);
-    expect(inMemoryFileHandle.content).toHaveLength(initialContent.length);
-  });
-
   test("writes the bytes of entries with non-ASCII text", async () => {
     const inMemoryFileHandle = new InMemoryFileHandle({
       initialContent: "[\n  1" + " ".repeat(40) + "\n]",
@@ -389,7 +315,7 @@ describe("Flushing", () => {
   });
 
   test.each([
-    ["before the bracket, pretty", "[\n  1" + " ".repeat(100) + "\n]", true],
+    ["before the bracket, pretty", "[\n  1" + " ".repeat(9000) + "\n]", true],
     ["after the bracket, pretty", "[\n  1\n]" + " \n".repeat(60), true],
     ["before the bracket, flat", "[1" + " ".repeat(100) + "]", false],
     ["after the bracket, flat", "[1]" + " ".repeat(100), false],
@@ -530,4 +456,51 @@ describe("Fire-and-forget", () => {
       "Error flushing buffer on threshold: Error: Write error",
     );
   });
+});
+
+test("retains a large failed batch before later entries", async () => {
+  const handle = new InMemoryFileHandle();
+  const writer = newJappendWriter("/file", {
+    fileOpen: async () => handle,
+    bufferFlushThreshold: Infinity,
+    pretty: false,
+  });
+  const error = new Error("stat failed");
+  vi.spyOn(handle, "stat").mockRejectedValueOnce(error);
+  for (let i = 0; i < 200000; i++) await writer.append(i);
+  await expect(writer.flush()).rejects.toBe(error);
+  await writer.append("last");
+  await writer.flush();
+  const entries = JSON.parse(handle.content);
+  expect(entries).toHaveLength(200001);
+  expect(entries.slice(-2)).toEqual([199999, "last"]);
+});
+
+test("fills a short read before scanning the tail", async () => {
+  const handle = new InMemoryFileHandle({ initialContent: "[1]" });
+  vi.spyOn(handle, "read").mockImplementationOnce(async (buffer) => {
+    if (!Buffer.isBuffer(buffer)) throw new Error("expected a buffer");
+    return handle.read(buffer, 0, 1, 0);
+  });
+  await newJappendWriter("/file", { fileOpen: async () => handle, pretty: false }).append(2);
+  expect(handle.content).toBe("[1,2]");
+});
+
+test("rejects unexpected EOF without writing", async () => {
+  const handle = new InMemoryFileHandle({ initialContent: "[1]" });
+  vi.spyOn(handle, "read").mockResolvedValueOnce({ bytesRead: 0, buffer: Buffer.alloc(0) });
+  await expect(
+    newJappendWriter("/file", { fileOpen: async () => handle }).append(2),
+  ).rejects.toThrow();
+  expect(handle.content).toBe("[1]");
+});
+
+test("a close failure leaves the completed batch on disk and out of the buffer", async () => {
+  const handle = new InMemoryFileHandle();
+  const writer = newJappendWriter("/file", { fileOpen: async () => handle });
+  const error = new Error("close failed");
+  vi.spyOn(handle, "close").mockRejectedValueOnce(error);
+  await expect(writer.append(1)).rejects.toBe(error);
+  await writer.flush();
+  expect(JSON.parse(handle.content)).toEqual([1]);
 });

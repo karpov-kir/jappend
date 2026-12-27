@@ -1,10 +1,9 @@
 import { $ } from "bun";
-import { readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { readdir, rename, rm } from "node:fs/promises";
 import path from "node:path";
 
 await build();
 await moveFiles();
-await patchImportsPaths();
 await formatDist();
 
 async function build() {
@@ -19,16 +18,6 @@ async function moveFiles() {
     await rename(path.join(distSrcDir, file), path.join("dist", file));
   }
   await rm(distSrcDir, { recursive: true });
-}
-
-async function patchImportsPaths() {
-  const dtsPath = "dist/tests/InMemoryFileHandle.d.ts";
-  const dtsContent = await readFile(dtsPath, "utf8");
-  const patched = dtsContent.replace(/from (["'])\.\.\/src\//g, "from $1../");
-  if (patched === dtsContent) {
-    throw new Error(`${dtsPath} has no ../src import to point at the package root`);
-  }
-  await writeFile(dtsPath, patched, "utf8");
 }
 
 /**

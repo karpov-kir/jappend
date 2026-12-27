@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Failed flushes keep large batches in order for retry.
+- `jappend` ignores writer-only options and reports write errors.
+- Appends handle short reads when scanning the end of the array.
+- `InMemoryFileHandle.read` returns the supplied buffer.
+
 ## 2.0.0 - 2026-11-10
 
 ### Fixed

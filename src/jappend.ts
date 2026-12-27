@@ -1,37 +1,26 @@
-import type { Mode, PathLike } from "node:fs";
+import { JappendWriter, type WriterOptions } from "./JappendWriter.js";
 
-import { JappendWriter, type MinimalFileHandle, type WriterOptions } from "./JappendWriter.js";
-
-export interface JappendOptions {
-  /** Formats the JSON with newlines and `indent` spaces. Defaults to `true`. */
-  pretty?: boolean;
-  /**
-   * Creates a missing file and starts the array in an empty file. Defaults to `true`. With `false`,
-   * an append to a missing or empty file fails.
-   */
-  initArray?: boolean;
-  /** Sets the spaces per indent level when `pretty` is `true`. Defaults to `2`. */
-  indent?: number;
-  /**
-   * Opens the file. Defaults to `fs.open`. A test can return an `InMemoryFileHandle` instead. Must
-   * not open the file in append mode: the writer writes at positions, which Linux ignores there.
-   */
-  fileOpen?: (path: PathLike, flags?: string | number, mode?: Mode) => Promise<MinimalFileHandle>;
-}
+export interface JappendOptions extends Pick<
+  WriterOptions,
+  "pretty" | "initArray" | "indent" | "fileOpen"
+> {}
 
 /**
- * Appends `newData` as one entry to the JSON array in `filePath`. Each call opens and closes the
- * file, so {@link newJappendWriter} is faster for many entries.
+ * Appends one entry to the array in `filePath`. Each call opens and closes the file.
+ * For many writes, use {@link newJappendWriter} to batch entries.
+ * A close error can follow a successful append. Retrying can duplicate the entry.
  */
 export async function jappend(
   filePath: string,
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   newData: any,
-  options: JappendOptions = {},
+  { pretty, initArray, indent, fileOpen }: JappendOptions = {},
 ): Promise<void> {
   const jappendWriter = new JappendWriter(filePath, {
-    ...options,
-    bufferFlushThreshold: 1,
+    pretty,
+    initArray,
+    indent,
+    fileOpen,
   });
 
   await jappendWriter.append(newData);

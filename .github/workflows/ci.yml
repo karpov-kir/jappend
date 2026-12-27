@@ -1,9 +1,9 @@
 name: CI
 on:
   push:
-    branches: ["**"]
+    branches: [main]
   pull_request:
-    types: [opened, reopened]
+    types: [opened, synchronize, reopened]
 jobs:
   ci:
     uses: kk-forge-engineering/gh-actions/.github/workflows/ci.yml@v4

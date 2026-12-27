@@ -1,20 +1,13 @@
 import fs from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { jappend, newJappendWriter } from "./src/jappend.js";
 
-const bigJsonFilePath = path.join(__dirname, "bigJsonFile.json");
 const initialEntryCount = 200000;
 const entryCountToWrite = 50000;
 
-const type = process.argv[2] as
-  | "default"
-  | "library"
-  | "buffer"
-  | "infinite-buffer"
-  | "fire-and-forget"
-  | "all"
-  | undefined;
+const type = process.argv[2];
 
 if (!type) {
   throw new Error(
@@ -32,12 +25,6 @@ function createEntry(i: number): Entry {
 }
 
 async function createBigJsonFile() {
-  if (await fs.exists(bigJsonFilePath)) {
-    await fs.unlink(bigJsonFilePath);
-  }
-
-  await fs.writeFile(bigJsonFilePath, "");
-
   const data = [];
   for (let i = 0; i < initialEntryCount; i++) {
     data.push(createEntry(i));
@@ -46,7 +33,7 @@ async function createBigJsonFile() {
   await fs.writeFile(bigJsonFilePath, JSON.stringify(data, null, 2));
 }
 
-async function verifyBigJsonFileAndRemove() {
+async function verifyBigJsonFile() {
   if (!(await fs.exists(bigJsonFilePath))) {
     throw new Error(`File ${bigJsonFilePath} does not exist.`);
   }
@@ -61,98 +48,36 @@ async function verifyBigJsonFileAndRemove() {
       `Expected ${initialEntryCount + entryCountToWrite} entries, but found ${data.length} in ${bigJsonFilePath}.`,
     );
   }
-
-  await fs.unlink(bigJsonFilePath);
 }
 
-async function appendToBigJsonFile({
-  appendStrategy,
-  onDone,
-}: {
-  appendStrategy: (index: number) => Promise<void>;
-  onDone?: () => Promise<void>;
-}) {
-  const fromIndex = initialEntryCount;
-  const toIndex = initialEntryCount + entryCountToWrite;
-  for (let i = fromIndex; i < toIndex; i++) {
-    await appendStrategy(i);
-  }
-
-  if (onDone) {
-    await onDone();
+function* newEntries() {
+  for (let i = initialEntryCount; i < initialEntryCount + entryCountToWrite; i++) {
+    yield createEntry(i);
   }
 }
 
 async function appendBigJsonFileDefault() {
-  const newData: Entry[] = [];
-
-  await appendToBigJsonFile({
-    appendStrategy: async (i) => {
-      newData.push(createEntry(i));
-    },
-    onDone: async () => {
-      const existingData = JSON.parse(await fs.readFile(bigJsonFilePath, "utf-8")) as Entry[];
-      const totalData = [...existingData, ...newData];
-      await fs.writeFile(bigJsonFilePath, JSON.stringify(totalData, null, 2));
-    },
-  });
+  const existingData = JSON.parse(await fs.readFile(bigJsonFilePath, "utf-8")) as Entry[];
+  await fs.writeFile(bigJsonFilePath, JSON.stringify([...existingData, ...newEntries()], null, 2));
 }
 
 async function appendBigJsonFileUsingJappend() {
-  await appendToBigJsonFile({
-    appendStrategy: async (i) => {
-      await jappend(bigJsonFilePath, createEntry(i));
-    },
-  });
+  for (const entry of newEntries()) await jappend(bigJsonFilePath, entry);
 }
 
 const bufferFlushThreshold = 10000;
 
-async function appendBigJsonFileUsingJappendFireAndForget() {
-  const jappendWriter = newJappendWriter(bigJsonFilePath, {
-    bufferFlushThreshold,
-    suppressThresholdFlushErrors: true,
+async function appendBuffered(mode: "buffer" | "infinite-buffer" | "fire-and-forget") {
+  const writer = newJappendWriter(bigJsonFilePath, {
+    bufferFlushThreshold: mode === "infinite-buffer" ? Infinity : bufferFlushThreshold,
+    suppressThresholdFlushErrors: mode === "fire-and-forget",
   });
 
-  await appendToBigJsonFile({
-    appendStrategy: async (i) => {
-      // Leaves `append` unawaited: this benchmark measures the fire-and-forget mode.
-      jappendWriter.append(createEntry(i));
-    },
-    onDone: async () => {
-      await jappendWriter.flush();
-    },
-  });
-}
-
-async function createBigJsonFileUsingJappendWithBuffer() {
-  const jappendWriter = newJappendWriter(bigJsonFilePath, {
-    bufferFlushThreshold,
-  });
-
-  await appendToBigJsonFile({
-    appendStrategy: async (i) => {
-      await jappendWriter.append(createEntry(i));
-    },
-    onDone: async () => {
-      await jappendWriter.flush();
-    },
-  });
-}
-
-async function createBigJsonFileUsingJappendWithInfiniteBuffer() {
-  const jappendWriter = newJappendWriter(bigJsonFilePath, {
-    bufferFlushThreshold: Infinity,
-  });
-
-  await appendToBigJsonFile({
-    appendStrategy: async (i) => {
-      await jappendWriter.append(createEntry(i));
-    },
-    onDone: async () => {
-      await jappendWriter.flush();
-    },
-  });
+  for (const entry of newEntries()) {
+    if (mode === "fire-and-forget") void writer.append(entry);
+    else await writer.append(entry);
+  }
+  await writer.flush();
 }
 
 async function benchmark(label: string, fn: () => Promise<void>) {
@@ -174,7 +99,7 @@ async function benchmark(label: string, fn: () => Promise<void>) {
   const memoryAfter = process.memoryUsage().heapUsed;
   const memoryDiffMb = ((memoryAfter - memoryBefore) / 1024 / 1024).toFixed(2);
 
-  await verifyBigJsonFileAndRemove();
+  await verifyBigJsonFile();
 
   console.log("Verification of the big JSON file completed successfully");
 
@@ -182,37 +107,29 @@ async function benchmark(label: string, fn: () => Promise<void>) {
   console.log(`Memory change: ${memoryDiffMb} MB`);
 }
 
-if (type === "default" || type === "all") {
-  await benchmark(
-    "Writing to a big JSON file at once using `JSON.stringify`",
-    appendBigJsonFileDefault,
-  );
-}
+const directory = await fs.mkdtemp(path.join(tmpdir(), "jappend-benchmark-"));
+const bigJsonFilePath = path.join(directory, "bigJsonFile.json");
+try {
+  if (type === "default" || type === "all") {
+    await benchmark(
+      "Writing to a big JSON file at once using `JSON.stringify`",
+      appendBigJsonFileDefault,
+    );
+  }
 
-if (type === "library" || type === "all") {
-  await benchmark(
-    "Writing to a big file line by line using `jappend`",
-    appendBigJsonFileUsingJappend,
-  );
-}
+  if (type === "library" || type === "all") {
+    await benchmark(
+      "Writing to a big file line by line using `jappend`",
+      appendBigJsonFileUsingJappend,
+    );
+  }
 
-if (type === "fire-and-forget" || type === "all") {
-  await benchmark(
-    `Writing to a big file line by line using \`JappendWriter\` with ${bufferFlushThreshold} entry buffer (fire-and-forget)`,
-    appendBigJsonFileUsingJappendFireAndForget,
-  );
-}
-
-if (type === "buffer" || type === "all") {
-  await benchmark(
-    `Writing to a big file using \`JappendWriter\` with ${bufferFlushThreshold} entry buffer`,
-    createBigJsonFileUsingJappendWithBuffer,
-  );
-}
-
-if (type === "infinite-buffer" || type === "all") {
-  await benchmark(
-    "Writing to a big file at once using `JappendWriter` with infinite entry buffer",
-    createBigJsonFileUsingJappendWithInfiniteBuffer,
-  );
+  for (const mode of ["fire-and-forget", "buffer", "infinite-buffer"] as const) {
+    if (type === mode || type === "all") {
+      const bufferSize = mode === "infinite-buffer" ? "" : `, ${bufferFlushThreshold}-entry buffer`;
+      await benchmark(`JappendWriter (${mode}${bufferSize})`, () => appendBuffered(mode));
+    }
+  }
+} finally {
+  await fs.rm(directory, { recursive: true });
 }
