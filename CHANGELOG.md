@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Appends handle short reads when scanning the end of the array.
 - `InMemoryFileHandle.read` returns the supplied buffer.
 
-## 2.0.0 - 2026-11-10
+## [2.0.0] - 2026-11-10
 
 ### Fixed
 
@@ -33,13 +33,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** an append to a file with anything but whitespace after the closing bracket fails instead of writing into it.
 - `InMemoryFileHandle` keeps its content as bytes, as a file does, writes a `Buffer` too, and reads no bytes past the end.
 
-## 1.2.2 - 2025-06-29
+## [1.2.2] - 2025-06-29
 
 ### Fixed
 
 - Import paths in documentation
 
-## 1.2.0 - 2025-06-29
+## [1.2.0] - 2025-06-29
 
 ### Added
 
@@ -49,6 +49,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Refine NPM files to publish pattern to include `InMemoryFileHandle`
 
-## 1.1.0 - 2025-06-29
+## [1.1.0] - 2025-06-29
 
 - First release
