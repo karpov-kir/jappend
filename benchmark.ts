@@ -126,7 +126,8 @@ try {
 
   for (const mode of ["fire-and-forget", "buffer", "infinite-buffer"] as const) {
     if (type === mode || type === "all") {
-      await benchmark(`JappendWriter (${mode})`, () => appendBuffered(mode));
+      const bufferSize = mode === "infinite-buffer" ? "" : `, ${bufferFlushThreshold}-entry buffer`;
+      await benchmark(`JappendWriter (${mode}${bufferSize})`, () => appendBuffered(mode));
     }
   }
 } finally {

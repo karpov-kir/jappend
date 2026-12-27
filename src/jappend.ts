@@ -6,8 +6,9 @@ export interface JappendOptions extends Pick<
 > {}
 
 /**
- * Appends one entry to the array in `filePath`. A close error can follow a successful append.
- * Retrying can duplicate the entry.
+ * Appends one entry to the array in `filePath`. Each call opens and closes the file.
+ * For many writes, use {@link newJappendWriter} to batch entries.
+ * A close error can follow a successful append. Retrying can duplicate the entry.
  */
 export async function jappend(
   filePath: string,
