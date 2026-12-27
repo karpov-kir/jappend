@@ -21,4 +21,4 @@ Use mise for its pinned Node and Bun. `mise tasks` lists repository tasks.
 
 ## Release
 
-Release only when the owner asks. A release PR bumps `version` in `package.json` and moves `## [Unreleased]` into a dated version header. The [release workflow](.github/workflows/release.yml) uses npm Trusted Publishing. It needs no npm token.
+Release only when the owner asks. A release PR bumps `version` in `package.json` and moves the entries from `## [Unreleased]` to a `## [X.Y.Z] - YYYY-MM-DD` section in `CHANGELOG.md`. The [release workflow](.github/workflows/release.yml) uses npm Trusted Publishing. It needs no npm token.
