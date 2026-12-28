@@ -52,3 +52,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.1.0] - 2025-06-29
 
 - First release
+
+[Unreleased]: https://github.com/karpov-kir/jappend/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/karpov-kir/jappend/compare/v1.2.2...v2.0.0
+[1.2.2]: https://github.com/karpov-kir/jappend/compare/v1.2.0...v1.2.2
+[1.2.0]: https://github.com/karpov-kir/jappend/compare/v1.1.0...v1.2.0
+[1.1.0]: https://github.com/karpov-kir/jappend/tree/v1.1.0
